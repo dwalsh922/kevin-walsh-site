@@ -254,11 +254,20 @@
   if (form) {
     const status = $('.form-status', form);
     if (form.dataset.need) form.elements.need.value = form.dataset.need;
+    // Bot checks. People type, tap or click in the form and take more than a few seconds;
+    // scripts that fill and submit it in one go do neither.
+    const loadedAt = Date.now();
+    let touched = false;
+    ['pointerdown', 'keydown', 'input', 'touchstart'].forEach(t =>
+      form.addEventListener(t, e => { if (e.isTrusted) touched = true; }, { capture: true, passive: true }));
     const MSG = {
       name: 'Please tell us your name.',
       email: 'Please check your email address.',
       address: 'Where is the property?'
     };
+    // Real names and addresses have a few letters or numbers; a lone symbol is junk.
+    const MIN_CHARS = { name: 2, address: 4 };
+    const chars = s => (s.match(/[\p{L}\p{N}]/gu) || []).length;
     const setErr = (input, msg) => {
       const field = input.closest('.field');
       field.classList.toggle('bad', !!msg);
@@ -270,7 +279,7 @@
       ['name', 'email', 'address'].forEach(n => {
         const el = form.elements[n];
         const v = el.value.trim();
-        const bad = !v || (n === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v));
+        const bad = !v || chars(v) < (MIN_CHARS[n] || 1) || (n === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v));
         setErr(el, bad ? MSG[n] : '');
         if (bad && !first) first = el;
       });
@@ -286,9 +295,15 @@
       status.classList.remove('err');
       if (!validate()) return;
       const data = new FormData(form);
-      if (data.get('_honey')) return;
       const v = k => String(data.get(k) || '').trim();
       const first = v('name').split(/\s+/)[0];
+      const thanks = () => {
+        $('.fd-name', form).textContent = first ? `, ${first}` : '';
+        $('.form-done', form).hidden = false;
+        form.classList.add('sent');
+      };
+      // A bot gets the normal thank-you, so it has no reason to try again, but nothing is sent.
+      if (data.get('_honey') || !touched || Date.now() - loadedAt < 3000) { thanks(); return; }
       const payload = {
         'name': v('name'),
         'email': v('email'),
@@ -330,9 +345,7 @@
         const out = await res.json().catch(() => ({}));
         if (!res.ok || out.success !== true) throw new Error(out.message || 'Form service said ' + res.status);
         status.textContent = '';
-        $('.fd-name', form).textContent = first ? `, ${first}` : '';
-        $('.form-done', form).hidden = false;
-        form.classList.add('sent');
+        thanks();
       } catch (_) {
         offerEmail("That didn't send. ");
         status.classList.add('err');
